@@ -142,10 +142,10 @@ export const LoginView: React.FC = () => {
           </div>
         </div>
 
-        {/* Corporate Accreditation footer */}
+        {/* Corporate Copyright footer */}
         <div className="text-center text-[11px] text-slate-500 flex items-center justify-center gap-1.5 font-medium">
           <ShieldCheck className="w-3.5 h-3.5 text-[#0B3B2C]" />
-          <span>Cloudflare D1 · Convee Healthcare Protocol</span>
+          <span>© 2026 Convee Healthcare. All rights reserved.</span>
         </div>
       </div>
     </div>
