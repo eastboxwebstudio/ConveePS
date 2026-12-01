@@ -342,3 +342,26 @@ export interface AppointmentStats {
   upcoming_scheduled: number;
   completed_today: number;
 }
+
+export type NotificationCategory =
+  | 'red_alert'
+  | 'medication_refuse'
+  | 'inventory_restock'
+  | 'appointment'
+  | 'system';
+
+export type NotificationSeverity = 'critical' | 'warning' | 'info';
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  category: NotificationCategory;
+  severity: NotificationSeverity;
+  patient_id?: string | null;
+  target_tab?: string | null;
+  created_by_user_id?: string | null;
+  created_at: string;
+  is_read: boolean;
+}
+

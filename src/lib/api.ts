@@ -14,6 +14,7 @@ import {
   Appointment,
   AppointmentStats,
   AppointmentStatus,
+  AppNotification,
 } from '../types/index.js';
 
 const BASE_URL = '/api';
@@ -453,5 +454,57 @@ export async function apiDeleteAppointment(id: string) {
     method: 'DELETE',
   });
 }
+
+// 14. Notifications & Web Push (VAPID) API
+export async function apiGetNotifications() {
+  return request<{ notifications: AppNotification[]; unread_count: number }>('/notifications');
+}
+
+export async function apiMarkNotificationRead(id: string) {
+  return request<{ success: boolean }>(`/notifications/${id}/read`, {
+    method: 'POST',
+  });
+}
+
+export async function apiMarkAllNotificationsRead() {
+  return request<{ success: boolean }>('/notifications/read-all', {
+    method: 'POST',
+  });
+}
+
+export async function apiGetVapidPublicKey() {
+  return request<{ publicKey: string }>('/notifications/vapid-public-key');
+}
+
+export async function apiGetPushStatus() {
+  return request<{ subscribedDevicesCount: number; userSubscribedCount: number }>(
+    '/notifications/push-status'
+  );
+}
+
+export async function apiSubscribePush(subscription: PushSubscriptionJSON) {
+  return request<{ success: boolean; message: string }>('/notifications/subscribe', {
+    method: 'POST',
+    body: JSON.stringify(subscription),
+  });
+}
+
+export async function apiUnsubscribePush(endpoint: string) {
+  return request<{ success: boolean }>('/notifications/unsubscribe', {
+    method: 'POST',
+    body: JSON.stringify({ endpoint }),
+  });
+}
+
+export async function apiSendTestNotification(scope: 'self' | 'all' = 'self') {
+  return request<{ success: boolean; notificationId: string; sent: number; failed: number }>(
+    '/notifications/test',
+    {
+      method: 'POST',
+      body: JSON.stringify({ scope }),
+    }
+  );
+}
+
 
 

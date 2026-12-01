@@ -18,6 +18,10 @@ import {
   testR2Connection,
   uploadBase64Image,
 } from './storage.js';
+import {
+  createNotificationAndBroadcast,
+  getOrCreateVapidKeys,
+} from './push.js';
 
 export const apiRouter = Router();
 
@@ -825,7 +829,7 @@ apiRouter.post('/monitoring', requireAuth, async (req: Request, res: Response) =
       ]);
     }
 
-    const patient = await first<{ full_name: string; mrn: string }>('SELECT full_name, mrn FROM patients WHERE id = ?', [
+    const patient = await first<{ full_name: string; mrn: string; room_bed?: string }>('SELECT full_name, mrn, room_bed FROM patients WHERE id = ?', [
       patient_id,
     ]);
 
@@ -836,6 +840,36 @@ apiRouter.post('/monitoring', requireAuth, async (req: Request, res: Response) =
       monitoringId,
       `Merekod pemerhatian ${shift} untuk ${patient?.full_name} (${patient?.mrn}). Status: ${evaluatedClinicalStatus}.`
     );
+
+    if (evaluatedClinicalStatus === 'Red Alert') {
+      const vitalsSummary = [
+        temperature ? `Suhu ${temperature}°C` : null,
+        spo2 ? `SpO2 ${spo2}%` : null,
+        pulse_rate ? `Nadi ${pulse_rate} bpm` : null,
+        blood_pressure ? `BP ${blood_pressure}` : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      await createNotificationAndBroadcast({
+        title: `RED ALERT: ${patient?.full_name || 'Pesakit'}${patient?.room_bed ? ` (${patient.room_bed})` : ''}`,
+        body: `${vitalsSummary ? vitalsSummary + ' — ' : ''}Direkod oleh ${req.user!.full_name} (${shift}). Sila semak segera.`,
+        category: 'red_alert',
+        severity: 'critical',
+        patientId: patient_id,
+        targetTab: 'patients',
+        createdByUserId: req.user!.id,
+      }).catch((e) => console.warn('Red alert push failed:', e));
+    } else if (medication_intake === 'REFUSE') {
+      await createNotificationAndBroadcast({
+        title: `Refuse Medication: ${patient?.full_name || 'Pesakit'}`,
+        body: `Pesakit menolak ubat pada syif ${shift} (direkod oleh ${req.user!.full_name}).`,
+        category: 'medication_refuse',
+        severity: 'warning',
+        patientId: patient_id,
+        targetTab: 'patients',
+        createdByUserId: req.user!.id,
+      }).catch((e) => console.warn('Refuse meds push failed:', e));
+    }
 
     return res.status(201).json({
       success: true,
@@ -1441,6 +1475,22 @@ apiRouter.put('/inventory/items/:itemId', requireAuth, async (req: Request, res:
     );
 
     const updated = await first<any>('SELECT * FROM patient_inventory_items WHERE id = ?', [itemId]);
+
+    if ((stock_necessity || updated?.stock_necessity) === 'YES' && existing.stock_necessity !== 'YES') {
+      const pt = await first<{ full_name: string; room_bed?: string }>('SELECT full_name, room_bed FROM patients WHERE id = ?', [
+        existing.patient_id,
+      ]);
+      await createNotificationAndBroadcast({
+        title: `Restock Alert: ${pt?.full_name || 'Pesakit'}`,
+        body: `${updated?.item_name || existing.item_name} (${existing.category === 'medication' ? 'Ubatan' : 'Barangan Peribadi'}) perlu ditambah stok (${updated?.stock_balance ?? '-'}).`,
+        category: 'inventory_restock',
+        severity: 'warning',
+        patientId: existing.patient_id,
+        targetTab: 'inventory',
+        createdByUserId: req.user!.id,
+      }).catch((e) => console.warn('Restock push failed:', e));
+    }
+
     return res.json({ success: true, item: updated });
   } catch (err: any) {
     console.error('Error updating inventory item:', err);
@@ -1501,6 +1551,20 @@ apiRouter.post('/inventory/items', requireAuth, async (req: Request, res: Respon
     );
 
     const newItem = await first<any>('SELECT * FROM patient_inventory_items WHERE id = ?', [itemId]);
+
+    if (stock_necessity === 'YES') {
+      const pt = await first<{ full_name: string }>('SELECT full_name FROM patients WHERE id = ?', [patient_id]);
+      await createNotificationAndBroadcast({
+        title: `Restock Alert: ${pt?.full_name || 'Pesakit'}`,
+        body: `${item_name.trim()} (${category === 'medication' ? 'Ubatan' : 'Barangan Peribadi'}) ditanda perlu restock (${stock_balance}).`,
+        category: 'inventory_restock',
+        severity: 'warning',
+        patientId: patient_id,
+        targetTab: 'inventory',
+        createdByUserId: req.user!.id,
+      }).catch((e) => console.warn('New item restock push failed:', e));
+    }
+
     return res.status(201).json({ success: true, item: newItem });
   } catch (err: any) {
     console.error('Error adding inventory item:', err);
@@ -1674,6 +1738,21 @@ apiRouter.post('/inventory/checks', requireAuth, async (req: Request, res: Respo
       checkId,
       `Menyimpan semakan mingguan inventori pesakit ID ${patient_id} (${totalRestockNeeded} item perlu topup).`
     );
+
+    if (totalRestockNeeded > 0) {
+      const pt = await first<{ full_name: string; room_bed?: string }>('SELECT full_name, room_bed FROM patients WHERE id = ?', [
+        patient_id,
+      ]);
+      await createNotificationAndBroadcast({
+        title: `Semakan Stok: ${pt?.full_name || 'Pesakit'}`,
+        body: `${totalRestockNeeded} item inventori/ubat perlu ditambah stok (semakan oleh ${personal_staff_name.trim()}).`,
+        category: 'inventory_restock',
+        severity: 'warning',
+        patientId: patient_id,
+        targetTab: 'inventory',
+        createdByUserId: req.user!.id,
+      }).catch((e) => console.warn('Weekly check restock push failed:', e));
+    }
 
     return res.status(201).json({
       success: true,
@@ -1976,7 +2055,7 @@ apiRouter.post('/appointments', requireAuth, async (req: Request, res: Response)
       `${is_walk_in ? 'Daftar masuk walk-in pelawat' : 'Mendaftar temujanji pelawat'}: "${visitor_name.trim()}" (${relationship.trim()}) untuk tujuan "${purpose.trim()}".`
     );
 
-    const created = await first(`
+    const created = await first<any>(`
       SELECT a.*,
              p.full_name as patient_name,
              p.mrn as patient_mrn,
@@ -1988,6 +2067,18 @@ apiRouter.post('/appointments', requireAuth, async (req: Request, res: Response)
       LEFT JOIN users u ON a.staff_user_id = u.id
       WHERE a.id = ?
     `, [id]);
+
+    if (is_walk_in) {
+      await createNotificationAndBroadcast({
+        title: `Pelawat Walk-In: ${visitor_name.trim()}`,
+        body: `Daftar masuk untuk ${created?.patient_name || 'Fasiliti'} (${relationship.trim()} — ${purpose.trim()}).`,
+        category: 'appointment',
+        severity: 'info',
+        patientId: patient_id || null,
+        targetTab: 'appointments',
+        createdByUserId: req.user?.id || null,
+      }).catch((e) => console.warn('Walk-in notification failed:', e));
+    }
 
     return res.status(201).json({
       success: true,
@@ -2035,6 +2126,20 @@ apiRouter.patch('/appointments/:id/check-in', requireAuth, async (req: Request, 
       id,
       `Daftar masuk pelawat "${appointment.visitor_name}" pada ${checkInTime}.`
     );
+
+    const ptName = appointment.patient_id
+      ? (await first<{ full_name: string }>('SELECT full_name FROM patients WHERE id = ?', [appointment.patient_id]))?.full_name
+      : null;
+
+    await createNotificationAndBroadcast({
+      title: `Pelawat Tiba: ${appointment.visitor_name}`,
+      body: `Telah daftar masuk untuk melawat ${ptName || 'fasiliti'} (${appointment.relationship}).`,
+      category: 'appointment',
+      severity: 'info',
+      patientId: appointment.patient_id || null,
+      targetTab: 'appointments',
+      createdByUserId: req.user?.id || null,
+    }).catch((e) => console.warn('Check-in notification failed:', e));
 
     return res.json({
       success: true,
@@ -2138,5 +2243,144 @@ apiRouter.delete('/appointments/:id', requireAuth, async (req: Request, res: Res
     return res.status(500).json({ error: 'Gagal memadam rekod temujanji.' });
   }
 });
+
+// ==========================================
+// 14. NOTIFICATIONS & WEB PUSH (VAPID)
+// ==========================================
+
+apiRouter.get('/notifications', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const rows = await all<any>(
+      `SELECT n.*,
+              CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END as is_read
+       FROM notifications n
+       LEFT JOIN notification_reads nr
+         ON nr.notification_id = n.id AND nr.user_id = ?
+       ORDER BY n.created_at DESC
+       LIMIT 40`,
+      [req.user!.id]
+    );
+    const notifications = rows.map((r) => ({ ...r, is_read: Boolean(r.is_read) }));
+    const unread_count = notifications.filter((n) => !n.is_read).length;
+    return res.json({ notifications, unread_count });
+  } catch (err: any) {
+    console.error('Failed to load notifications:', err);
+    return res.status(500).json({ error: 'Gagal memuat notifikasi.' });
+  }
+});
+
+apiRouter.post('/notifications/:id/read', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    await run(
+      "INSERT OR IGNORE INTO notification_reads (notification_id, user_id, read_at) VALUES (?, ?, datetime('now'))",
+      [id, req.user!.id]
+    );
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Gagal menanda notifikasi sebagai dibaca.' });
+  }
+});
+
+apiRouter.post('/notifications/read-all', requireAuth, async (req: Request, res: Response) => {
+  try {
+    await run(
+      `INSERT OR IGNORE INTO notification_reads (notification_id, user_id, read_at)
+       SELECT id, ?, datetime('now') FROM notifications`,
+      [req.user!.id]
+    );
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Gagal menanda semua notifikasi sebagai dibaca.' });
+  }
+});
+
+apiRouter.get('/notifications/vapid-public-key', requireAuth, async (_req: Request, res: Response) => {
+  try {
+    const vapid = await getOrCreateVapidKeys();
+    return res.json({ publicKey: vapid.publicKey });
+  } catch (err: any) {
+    console.error('Failed to get VAPID public key:', err);
+    return res.status(500).json({ error: 'Gagal mendapatkan kunci VAPID.' });
+  }
+});
+
+apiRouter.get('/notifications/push-status', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const total = await first<{ cnt: number }>('SELECT COUNT(*) as cnt FROM push_subscriptions');
+    const mine = await first<{ cnt: number }>('SELECT COUNT(*) as cnt FROM push_subscriptions WHERE user_id = ?', [
+      req.user!.id,
+    ]);
+    return res.json({
+      subscribedDevicesCount: total?.cnt || 0,
+      userSubscribedCount: mine?.cnt || 0,
+    });
+  } catch (err: any) {
+    return res.json({ subscribedDevicesCount: 0, userSubscribedCount: 0 });
+  }
+});
+
+apiRouter.post('/notifications/subscribe', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { endpoint, keys } = req.body || {};
+    if (!endpoint || !keys?.p256dh || !keys?.auth) {
+      return res.status(400).json({ error: 'Langganan push tidak sah.' });
+    }
+    const id = 'sub_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+    const ua = String(req.headers['user-agent'] || '').slice(0, 250);
+
+    await run(
+      `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+       ON CONFLICT(endpoint) DO UPDATE SET
+         user_id = excluded.user_id,
+         p256dh = excluded.p256dh,
+         auth = excluded.auth,
+         user_agent = excluded.user_agent,
+         updated_at = datetime('now')`,
+      [id, req.user!.id, endpoint, keys.p256dh, keys.auth, ua]
+    );
+
+    return res.json({ success: true, message: 'Peranti berjaya didaftarkan untuk notifikasi push.' });
+  } catch (err: any) {
+    console.error('Failed to save push subscription:', err);
+    return res.status(500).json({ error: 'Gagal menyimpan langganan push.' });
+  }
+});
+
+apiRouter.post('/notifications/unsubscribe', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { endpoint } = req.body || {};
+    if (endpoint) {
+      await run('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?', [
+        endpoint,
+        req.user!.id,
+      ]);
+    }
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Gagal menyahlanggan notifikasi push.' });
+  }
+});
+
+apiRouter.post('/notifications/test', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { scope = 'self' } = req.body || {};
+    const result = await createNotificationAndBroadcast({
+      title: 'Ujian Notifikasi CarePulse',
+      body: `Notifikasi ujian dihantar oleh ${req.user!.full_name}. Sistem amaran klinikal aktif.`,
+      category: 'system',
+      severity: 'info',
+      targetTab: 'dashboard',
+      createdByUserId: req.user!.id,
+      onlyUserId: scope === 'all' && req.user!.role === 'admin' ? null : req.user!.id,
+    });
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    console.error('Failed to send test notification:', err);
+    return res.status(500).json({ error: 'Gagal menghantar notifikasi ujian.' });
+  }
+});
+
 
 

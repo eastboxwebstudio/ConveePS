@@ -16,12 +16,14 @@ interface HeaderProps {
   onOpenAdmission?: () => void;
   onOpenMonitoring?: () => void;
   onToggleSidebar: () => void;
+  notificationSlot?: React.ReactNode;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   currentZone,
   onZoneChange,
   onToggleSidebar,
+  notificationSlot,
 }) => {
   const { user, logout } = useAuth();
 
@@ -100,6 +102,7 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right: User Profile & Controls */}
       <div className="flex items-center gap-2 sm:gap-3">
+        {notificationSlot}
         <PWAInstallButton variant="header" />
 
         {/* User Card */}

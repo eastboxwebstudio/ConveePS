@@ -11,6 +11,7 @@ const MIGRATION_1 = path.resolve(process.cwd(), 'migrations/0001_initial.sql');
 const MIGRATION_2 = path.resolve(process.cwd(), 'migrations/0002_seed.sql');
 const MIGRATION_3 = path.resolve(process.cwd(), 'migrations/0003_patient_inventory.sql');
 const MIGRATION_5 = path.resolve(process.cwd(), 'migrations/0005_appointments_visitors.sql');
+const MIGRATION_6 = path.resolve(process.cwd(), 'migrations/0006_push_notifications.sql');
 
 function persistDb() {
   if (!dbInstance) return;
@@ -90,6 +91,18 @@ export async function getDb(): Promise<Database> {
         dbInstance.run(sql5);
         persistDb();
         console.log('Appointments & visitors tables created and seeded.');
+      }
+    }
+
+    const notifCheck = dbInstance.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='notifications'");
+    const hasNotifTable = notifCheck.length > 0 && notifCheck[0].values.length > 0;
+    if (!hasNotifTable) {
+      console.log('Running D1 notifications migration (0006_push_notifications.sql)...');
+      if (fs.existsSync(MIGRATION_6)) {
+        const sql6 = fs.readFileSync(MIGRATION_6, 'utf-8');
+        dbInstance.run(sql6);
+        persistDb();
+        console.log('Push notifications tables created successfully.');
       }
     }
 

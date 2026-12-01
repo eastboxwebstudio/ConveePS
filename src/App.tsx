@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext.js';
 import { Header } from './components/Header.js';
 import { Sidebar, NavTab } from './components/Sidebar.js';
@@ -17,7 +17,7 @@ import { SettingsView } from './components/SettingsView.js';
 import { LoginView } from './components/LoginView.js';
 import { PatientInventoryModule } from './components/PatientInventoryModule.js';
 import { AppointmentsView } from './components/AppointmentsView.js';
-import { Patient, DashboardStats, ZoneType, KanbanStage } from './types/index.js';
+import { Patient, DashboardStats, ZoneType, KanbanStage, AppNotification } from './types/index.js';
 import {
   apiGetPatients,
   apiGetDashboardSummary,
@@ -26,6 +26,8 @@ import {
 import { Activity, ClipboardCheck, PackageCheck, Plus } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { OfflineIndicator } from './components/OfflineIndicator.js';
+import { NotificationBell } from './components/NotificationBell.js';
+import { useNotifications } from './hooks/useNotifications.js';
 
 function MainApp() {
   const { user, loading: authLoading } = useAuth();
@@ -46,6 +48,37 @@ function MainApp() {
   const [detailPatientId, setDetailPatientId] = useState<string | null>(null);
   const [dischargeTarget, setDischargeTarget] = useState<Patient | null>(null);
 
+  const handleNotificationNavigation = useCallback(
+    (data: { patientId?: string | null; targetTab?: string | null }) => {
+      if (data.targetTab) {
+        setCurrentTab(data.targetTab as NavTab);
+      }
+      if (data.patientId && data.targetTab !== 'inventory' && data.targetTab !== 'appointments') {
+        setDetailPatientId(data.patientId);
+      }
+    },
+    []
+  );
+
+  const {
+    notifications,
+    unreadCount,
+    refreshNotifications,
+    markAsRead,
+    markAllAsRead,
+    isPushSupported,
+    permission,
+    isSubscribed,
+    isIOSNotInstalled,
+    pushBusy,
+    pushMessage,
+    pushError,
+    pushStats,
+    subscribePush,
+    unsubscribePush,
+    sendTestPush,
+  } = useNotifications(handleNotificationNavigation);
+
   async function loadData() {
     if (!user) return;
     try {
@@ -56,6 +89,7 @@ function MainApp() {
       ]);
       setPatients(patientsRes.patients);
       setStats(statsRes);
+      refreshNotifications();
     } catch (err) {
       console.error('Failed to load application data:', err);
     } finally {
@@ -109,6 +143,27 @@ function MainApp() {
             setIsMonitoringOpen(true);
           }}
           onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+          notificationSlot={
+            <NotificationBell
+              notifications={notifications}
+              unreadCount={unreadCount}
+              isPushSupported={isPushSupported}
+              isSubscribed={isSubscribed}
+              isIOSNotInstalled={isIOSNotInstalled}
+              pushBusy={pushBusy}
+              onMarkAsRead={markAsRead}
+              onMarkAllRead={markAllAsRead}
+              onSubscribePush={subscribePush}
+              onSendTest={() => sendTestPush('self')}
+              onSelectNotification={(n: AppNotification) =>
+                handleNotificationNavigation({
+                  patientId: n.patient_id,
+                  targetTab: n.target_tab,
+                })
+              }
+              onNavigateSettings={() => setCurrentTab('settings')}
+            />
+          }
         />
 
         {/* Main Content Area */}
@@ -202,7 +257,23 @@ function MainApp() {
 
             {currentTab === 'audit' && <AuditLogsView />}
 
-            {currentTab === 'settings' && <SettingsView />}
+            {currentTab === 'settings' && (
+              <SettingsView
+                pushProps={{
+                  isPushSupported,
+                  permission,
+                  isSubscribed,
+                  isIOSNotInstalled,
+                  pushBusy,
+                  pushMessage,
+                  pushError,
+                  pushStats,
+                  onSubscribe: subscribePush,
+                  onUnsubscribe: unsubscribePush,
+                  onSendTest: sendTestPush,
+                }}
+              />
+            )}
           </div>
         </main>
         
