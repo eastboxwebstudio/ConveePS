@@ -29,6 +29,8 @@ export const StaffManagement: React.FC = () => {
   // Reset passcode modal state
   const [resetTarget, setResetTarget] = useState<User | null>(null);
   const [resetPasscodeVal, setResetPasscodeVal] = useState('Passcode@123');
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   async function loadStaff() {
     try {
@@ -49,6 +51,8 @@ export const StaffManagement: React.FC = () => {
 
   async function handleAddStaff(e: React.FormEvent) {
     e.preventDefault();
+    setModalError(null);
+    setSubmitting(true);
     try {
       await apiCreateStaff({
         username: newUsername,
@@ -62,19 +66,29 @@ export const StaffManagement: React.FC = () => {
       setNewFullName('');
       loadStaff();
     } catch (err: any) {
-      setError(err.message || 'Failed to add staff account.');
+      const msg = err.message || 'Failed to add staff account.';
+      setModalError(msg);
+      setError(msg);
+    } finally {
+      setSubmitting(false);
     }
   }
 
   async function handleResetPasscode(e: React.FormEvent) {
     e.preventDefault();
     if (!resetTarget) return;
+    setModalError(null);
+    setSubmitting(true);
     try {
       await apiResetStaffPasscode(resetTarget.id, resetPasscodeVal);
       setSuccessMsg(`Passcode for ${resetTarget.username} has been reset successfully.`);
       setResetTarget(null);
     } catch (err: any) {
-      setError(err.message || 'Failed to reset passcode.');
+      const msg = err.message || 'Failed to reset passcode.';
+      setModalError(msg);
+      setError(msg);
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -82,6 +96,7 @@ export const StaffManagement: React.FC = () => {
     try {
       const res = await apiToggleStaffStatus(staff.id);
       setSuccessMsg(res.message);
+      setError(null);
       loadStaff();
     } catch (err: any) {
       setError(err.message || 'Failed to update staff status.');
@@ -103,7 +118,10 @@ export const StaffManagement: React.FC = () => {
         </div>
 
         <button
-          onClick={() => setIsAddOpen(true)}
+          onClick={() => {
+            setModalError(null);
+            setIsAddOpen(true);
+          }}
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#0B3B2C] hover:bg-[#07281E] text-white text-xs font-semibold shadow-xs transition-colors shrink-0"
         >
           <UserPlus className="w-4 h-4 text-[#C5E875]" />
@@ -192,7 +210,10 @@ export const StaffManagement: React.FC = () => {
                 <td className="py-3 px-4 text-right">
                   <div className="inline-flex items-center gap-2">
                     <button
-                      onClick={() => setResetTarget(s)}
+                      onClick={() => {
+                        setModalError(null);
+                        setResetTarget(s);
+                      }}
                       className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[11px] flex items-center gap-1"
                     >
                       <KeyRound className="w-3 h-3" />
@@ -229,6 +250,12 @@ export const StaffManagement: React.FC = () => {
             </div>
 
             <form onSubmit={handleAddStaff} className="space-y-3 text-xs">
+              {modalError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-medium">
+                  {modalError}
+                </div>
+              )}
+
               <div className="space-y-1">
                 <label className="font-semibold text-slate-700">Username *</label>
                 <input
@@ -271,6 +298,7 @@ export const StaffManagement: React.FC = () => {
                 <input
                   type="text"
                   required
+                  minLength={6}
                   value={newPasscode}
                   onChange={(e) => setNewPasscode(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono"
@@ -280,6 +308,7 @@ export const StaffManagement: React.FC = () => {
               <div className="pt-3 flex items-center justify-end gap-2">
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={() => setIsAddOpen(false)}
                   className="px-3 py-1.5 rounded-lg border border-slate-200 font-semibold text-slate-600"
                 >
@@ -287,9 +316,10 @@ export const StaffManagement: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold"
+                  disabled={submitting}
+                  className="px-4 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold disabled:opacity-60"
                 >
-                  Create Account
+                  {submitting ? 'Creating...' : 'Create Account'}
                 </button>
               </div>
             </form>
@@ -309,6 +339,12 @@ export const StaffManagement: React.FC = () => {
             </div>
 
             <form onSubmit={handleResetPasscode} className="space-y-3 text-xs">
+              {modalError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-medium">
+                  {modalError}
+                </div>
+              )}
+
               <p className="text-slate-600">
                 Resetting passcode for <strong>{resetTarget.username}</strong> ({resetTarget.full_name}). Their active session will be revoked immediately.
               </p>
@@ -318,6 +354,7 @@ export const StaffManagement: React.FC = () => {
                 <input
                   type="text"
                   required
+                  minLength={6}
                   value={resetPasscodeVal}
                   onChange={(e) => setResetPasscodeVal(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono"
@@ -327,6 +364,7 @@ export const StaffManagement: React.FC = () => {
               <div className="pt-3 flex items-center justify-end gap-2">
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={() => setResetTarget(null)}
                   className="px-3 py-1.5 rounded-lg border border-slate-200 font-semibold text-slate-600"
                 >
@@ -334,9 +372,10 @@ export const StaffManagement: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold"
+                  disabled={submitting}
+                  className="px-4 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold disabled:opacity-60"
                 >
-                  Confirm Reset
+                  {submitting ? 'Resetting...' : 'Confirm Reset'}
                 </button>
               </div>
             </form>

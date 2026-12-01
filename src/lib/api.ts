@@ -314,7 +314,8 @@ export async function apiSaveWeeklyCheck(data: {
 }
 
 export function getExportInventoryCsvUrl(patientId: string) {
-  return `/api/inventory/export-csv/${patientId}`;
+  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('convee_token') || '' : '';
+  return `/api/inventory/export-csv/${patientId}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
 }
 
 // 10. Storage & Cloudflare R2 API
