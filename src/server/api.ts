@@ -604,6 +604,45 @@ apiRouter.patch('/admissions/:id/stage', requireAuth, async (req: Request, res: 
       id,
     ]);
 
+    if (kanban_stage !== admission.kanban_stage) {
+      const pt = await first<{ full_name: string; mrn: string; room_bed?: string }>(
+        'SELECT full_name, mrn, room_bed FROM patients WHERE id = ?',
+        [admission.patient_id]
+      ).catch(() => null);
+
+      if (kanban_stage === 'Red Alert') {
+        await createNotificationAndBroadcast({
+          title: `RED ALERT: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`,
+          body: `Status pesakit ditukar kepada Red Alert oleh ${req.user!.full_name}. Sila semak segera.`,
+          category: 'red_alert',
+          severity: 'critical',
+          patientId: admission.patient_id,
+          targetTab: 'kanban',
+          createdByUserId: req.user!.id,
+        }).catch((e) => console.warn('Kanban Red Alert push failed:', e));
+      } else if (kanban_stage === 'Refuse Medication') {
+        await createNotificationAndBroadcast({
+          title: `Refuse Medication: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`,
+          body: `Status pesakit ditukar kepada Refuse Medication oleh ${req.user!.full_name}.`,
+          category: 'medication_refuse',
+          severity: 'warning',
+          patientId: admission.patient_id,
+          targetTab: 'kanban',
+          createdByUserId: req.user!.id,
+        }).catch((e) => console.warn('Kanban Refuse Medication push failed:', e));
+      } else if (kanban_stage === 'Hospitalisation') {
+        await createNotificationAndBroadcast({
+          title: `Hospitalisation Alert: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`,
+          body: `Status pesakit ditukar kepada Hospitalisation oleh ${req.user!.full_name}.`,
+          category: 'red_alert',
+          severity: 'warning',
+          patientId: admission.patient_id,
+          targetTab: 'kanban',
+          createdByUserId: req.user!.id,
+        }).catch((e) => console.warn('Kanban Hospitalisation push failed:', e));
+      }
+    }
+
     await logAudit(
       req.user!,
       'UPDATE_KANBAN_STAGE',

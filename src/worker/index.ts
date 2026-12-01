@@ -1069,7 +1069,7 @@ export default {
             patientId: patient_id,
             targetTab: 'patients',
             createdByUserId: user.id,
-          }).catch(() => {});
+          }).catch((e) => console.warn('Red alert push failed:', e));
         } else if (validMedIntake === 'REFUSE') {
           await env.DB.prepare(
             "UPDATE admissions SET kanban_stage = 'Refuse Medication', updated_at = datetime('now') WHERE id = ?"
@@ -1086,7 +1086,7 @@ export default {
             patientId: patient_id,
             targetTab: 'patients',
             createdByUserId: user.id,
-          }).catch(() => {});
+          }).catch((e) => console.warn('Refuse meds push failed:', e));
         }
 
         await logWorkerAudit(
@@ -1153,6 +1153,45 @@ export default {
         await env.DB.prepare("UPDATE admissions SET kanban_stage = ?, updated_at = datetime('now') WHERE id = ?")
           .bind(stage, admissionId)
           .run();
+
+        if (stage !== admission.kanban_stage) {
+          const pt: any = await env.DB.prepare('SELECT full_name, mrn, room_bed FROM patients WHERE id = ?')
+            .bind(admission.patient_id)
+            .first()
+            .catch(() => null);
+
+          if (stage === 'Red Alert') {
+            await createWorkerNotificationAndBroadcast(env.DB, env, {
+              title: `RED ALERT: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`,
+              body: `Status pesakit ditukar kepada Red Alert oleh ${user.full_name}. Sila semak segera.`,
+              category: 'red_alert',
+              severity: 'critical',
+              patientId: admission.patient_id,
+              targetTab: 'kanban',
+              createdByUserId: user.id,
+            }).catch((e) => console.warn('Kanban Red Alert push failed:', e));
+          } else if (stage === 'Refuse Medication') {
+            await createWorkerNotificationAndBroadcast(env.DB, env, {
+              title: `Refuse Medication: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`,
+              body: `Status pesakit ditukar kepada Refuse Medication oleh ${user.full_name}.`,
+              category: 'medication_refuse',
+              severity: 'warning',
+              patientId: admission.patient_id,
+              targetTab: 'kanban',
+              createdByUserId: user.id,
+            }).catch((e) => console.warn('Kanban Refuse Medication push failed:', e));
+          } else if (stage === 'Hospitalisation') {
+            await createWorkerNotificationAndBroadcast(env.DB, env, {
+              title: `Hospitalisation Alert: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`,
+              body: `Status pesakit ditukar kepada Hospitalisation oleh ${user.full_name}.`,
+              category: 'red_alert',
+              severity: 'warning',
+              patientId: admission.patient_id,
+              targetTab: 'kanban',
+              createdByUserId: user.id,
+            }).catch((e) => console.warn('Kanban Hospitalisation push failed:', e));
+          }
+        }
 
         await logWorkerAudit(
           env.DB,
