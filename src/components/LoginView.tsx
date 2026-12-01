@@ -28,11 +28,6 @@ export const LoginView: React.FC = () => {
     }
   }
 
-  function handleQuickLogin(u: string, p: string) {
-    setUsername(u);
-    setPasscode(p);
-  }
-
   return (
     <div className="min-h-screen bg-[#EAF1E9] flex flex-col justify-center items-center p-4 antialiased">
       <div className="max-w-sm w-full space-y-6">
@@ -108,39 +103,6 @@ export const LoginView: React.FC = () => {
               <ArrowRight className="w-4 h-4 text-[#C5E875]" />
             </button>
           </form>
-
-          {/* Quick Demo Credentials */}
-          <div className="pt-4 border-t border-slate-100">
-            <div className="text-[11px] font-semibold text-slate-500 mb-2">Quick Access Demo Profiles:</div>
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('admin', 'Admin@123')}
-                className="p-2 text-left rounded-2xl bg-[#F8FAF8] hover:bg-[#EAF5DC] border border-emerald-950/5 transition-colors cursor-pointer group"
-              >
-                <div className="font-bold text-[10px] text-slate-800 group-hover:text-[#0B3B2C]">Admin</div>
-                <div className="text-[9px] text-slate-400 font-mono truncate">admin</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('nurse.hajar', 'Nurse@123')}
-                className="p-2 text-left rounded-2xl bg-[#F8FAF8] hover:bg-[#EAF5DC] border border-emerald-950/5 transition-colors cursor-pointer group"
-              >
-                <div className="font-bold text-[10px] text-slate-800 group-hover:text-[#0B3B2C]">Nurse</div>
-                <div className="text-[9px] text-slate-400 font-mono truncate">nurse.hajar</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('caregiver.azlan', 'Nurse@123')}
-                className="p-2 text-left rounded-2xl bg-[#F8FAF8] hover:bg-[#EAF5DC] border border-emerald-950/5 transition-colors cursor-pointer group"
-              >
-                <div className="font-bold text-[10px] text-slate-800 group-hover:text-[#0B3B2C]">Caregiver</div>
-                <div className="text-[9px] text-slate-400 font-mono truncate">caregiver.azlan</div>
-              </button>
-            </div>
-          </div>
         </div>
 
         <PWAInstallButton variant="login" />
