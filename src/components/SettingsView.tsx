@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext.js';
 import { apiChangePasscode } from '../lib/api.js';
 import { Settings, KeyRound, Shield, Check, Building2, CheckCircle } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton.js';
 
 export const SettingsView: React.FC = () => {
   const { user } = useAuth();
@@ -178,6 +179,8 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <PWAInstallButton variant="card" />
 
     </div>
   );

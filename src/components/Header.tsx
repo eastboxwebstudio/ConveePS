@@ -8,6 +8,7 @@ import {
   CircleDot,
 } from 'lucide-react';
 import { ZoneType } from '../types/index.js';
+import { PWAInstallButton } from './PWAInstallButton.js';
 
 interface HeaderProps {
   currentZone: ZoneType | '';
@@ -99,6 +100,8 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right: User Profile & Controls */}
       <div className="flex items-center gap-2 sm:gap-3">
+        <PWAInstallButton variant="header" />
+
         {/* User Card */}
         <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-2xl bg-white border border-emerald-950/5 shadow-2xs">
           <div className="w-8 h-8 rounded-full bg-[#EAF5DC] text-[#0B3B2C] flex items-center justify-center font-bold text-xs ring-2 ring-[#C5E875]">

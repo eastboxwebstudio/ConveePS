@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext.js';
 import { Lock, User, AlertCircle, HeartPulse, ShieldCheck, ArrowRight } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton.js';
 
 export const LoginView: React.FC = () => {
   const { login } = useAuth();
@@ -141,6 +142,8 @@ export const LoginView: React.FC = () => {
             </div>
           </div>
         </div>
+
+        <PWAInstallButton variant="login" />
 
         {/* Corporate Copyright footer */}
         <div className="text-center text-[11px] text-slate-500 flex items-center justify-center gap-1.5 font-medium">

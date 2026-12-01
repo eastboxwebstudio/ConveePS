@@ -25,6 +25,7 @@ import {
 } from './lib/api.js';
 import { Activity, ClipboardCheck, PackageCheck, Plus } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
+import { OfflineIndicator } from './components/OfflineIndicator.js';
 
 function MainApp() {
   const { user, loading: authLoading } = useAuth();
@@ -303,6 +304,7 @@ export default function App() {
     <ErrorBoundary fallbackTitle="Convee CarePulse encountered an unexpected error">
       <AuthProvider>
         <MainApp />
+        <OfflineIndicator />
       </AuthProvider>
     </ErrorBoundary>
   );
