@@ -269,9 +269,16 @@ export async function sendWebPush(
 }
 
 export async function createNotificationAndBroadcast(
-  params: PushPayload & { createdByUserId?: string | null; onlyUserId?: string | null }
+  params: PushPayload & { createdByUserId?: string | null; onlyUserId?: string | null; idempotent?: boolean }
 ): Promise<{ notificationId: string; sent: number; failed: number }> {
-  const notificationId = 'ntf_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+  const notificationId = params.id || 'ntf_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+
+  if (params.idempotent && params.id) {
+    const existing = await first<{ id: string }>('SELECT id FROM notifications WHERE id = ?', [notificationId]).catch(() => null);
+    if (existing) {
+      return { notificationId, sent: 0, failed: 0 };
+    }
+  }
 
   await run(
     `INSERT INTO notifications (id, title, body, category, severity, patient_id, target_tab, created_by_user_id, created_at)
@@ -323,4 +330,65 @@ export async function createNotificationAndBroadcast(
   }
 
   return { notificationId, sent, failed };
+}
+
+export function getMalaysiaDates(): { todayMy: string; tomorrowMy: string } {
+  const myNow = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  const todayMy = myNow.toISOString().split('T')[0];
+  const tomorrowMy = new Date(myNow.getTime() + 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  return { todayMy, tomorrowMy };
+}
+
+let lastTcaScanAt = 0;
+
+export async function checkDueTcaReminders(force = false): Promise<void> {
+  const now = Date.now();
+  if (!force && now - lastTcaScanAt < 60_000) {
+    return;
+  }
+  lastTcaScanAt = now;
+
+  try {
+    const { todayMy, tomorrowMy } = getMalaysiaDates();
+    const rows = await all<{
+      admission_id: string;
+      patient_id: string;
+      tca_date: string;
+      tca_location?: string | null;
+      tca_remarks?: string | null;
+      full_name: string;
+      room_bed?: string | null;
+    }>(
+      `SELECT a.id as admission_id, a.patient_id, a.tca_date, a.tca_location, a.tca_remarks,
+              p.full_name, p.room_bed
+       FROM admissions a
+       JOIN patients p ON p.id = a.patient_id
+       WHERE a.lifecycle_status = 'Active'
+         AND p.status = 'Active'
+         AND a.tca_date IN (?, ?)`,
+      [todayMy, tomorrowMy]
+    );
+
+    for (const row of rows) {
+      const isToday = row.tca_date === todayMy;
+      const reminderId = `${isToday ? 'ntf_tca_0d' : 'ntf_tca_1d'}_${row.admission_id}_${row.tca_date}`;
+      await createNotificationAndBroadcast({
+        id: reminderId,
+        idempotent: true,
+        title: isToday
+          ? `🚨 TCA HARI INI: ${row.full_name}${row.room_bed ? ` (${row.room_bed})` : ''}`
+          : `🔔 TCA ESOK (1 Hari Lagi): ${row.full_name}${row.room_bed ? ` (${row.room_bed})` : ''}`,
+        body: isToday
+          ? `Temujanji hospital hari ini (${row.tca_date}) di ${row.tca_location || 'Hospital'}.${row.tca_remarks ? ` Catatan: ${row.tca_remarks}` : ''}`
+          : `Temujanji hospital esok (${row.tca_date}) di ${row.tca_location || 'Hospital'}. Sila sediakan rekod DAPUD & bekalan ubat.`,
+        category: 'appointment',
+        severity: isToday ? 'critical' : 'warning',
+        patientId: row.patient_id,
+        targetTab: 'kanban',
+        tag: `carepulse-tca-${row.admission_id}-${row.tca_date}-${isToday ? 'today' : 'tomorrow'}`,
+      });
+    }
+  } catch (err) {
+    console.warn('TCA reminder check skipped:', err);
+  }
 }

@@ -22,3 +22,6 @@ TIMEZONE = "Asia/Kuala_Lumpur"
 [[r2_buckets]]
 binding = "convee-carepulse-assets"
 bucket_name = "convee-carepulse-assets"
+
+[triggers]
+crons = ["0 0 * * *"]

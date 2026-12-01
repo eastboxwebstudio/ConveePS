@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import {
+  checkDueWorkerTcaReminders,
   createWorkerNotificationAndBroadcast,
   ensureNotificationTables,
+  getMalaysiaDates,
   getOrCreateWorkerVapidKeys,
 } from './push.js';
 
@@ -1221,7 +1223,7 @@ export default {
       try {
         const admissionId = url.pathname.split('/')[3];
         const admission: any = await env.DB.prepare(
-          'SELECT patient_id, kanban_stage FROM admissions WHERE id = ?'
+          'SELECT patient_id, kanban_stage, tca_date, tca_location FROM admissions WHERE id = ?'
         )
           .bind(admissionId)
           .first();
@@ -1253,6 +1255,66 @@ export default {
           `Mengemaskini jadual TCA: ${tca_date || 'Tiada tarikh'} di ${tca_location || 'Hospital'}.`,
           clientIp
         );
+
+        const pt: any = await env.DB.prepare('SELECT full_name, room_bed FROM patients WHERE id = ?')
+          .bind(admission.patient_id)
+          .first()
+          .catch(() => null);
+
+        if (tca_date) {
+          const { todayMy, tomorrowMy } = getMalaysiaDates();
+          const isToday = tca_date === todayMy;
+          const isTomorrow = tca_date === tomorrowMy;
+          const deterministicId = isToday
+            ? `ntf_tca_0d_${admissionId}_${tca_date}`
+            : isTomorrow
+            ? `ntf_tca_1d_${admissionId}_${tca_date}`
+            : undefined;
+
+          let useId = deterministicId;
+          if (deterministicId) {
+            const existingNtf = await env.DB.prepare('SELECT id FROM notifications WHERE id = ?')
+              .bind(deterministicId)
+              .first()
+              .catch(() => null);
+            if (existingNtf) {
+              useId =
+                admission.tca_date !== tca_date || admission.tca_location !== (tca_location || null)
+                  ? undefined
+                  : deterministicId;
+            }
+          }
+
+          await createWorkerNotificationAndBroadcast(env.DB, env, {
+            id: useId,
+            idempotent: Boolean(useId && deterministicId && useId === deterministicId),
+            title: isToday
+              ? `🚨 TCA HARI INI: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`
+              : isTomorrow
+              ? `🔔 TCA ESOK (1 Hari Lagi): ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`
+              : `📅 Jadual TCA: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`,
+            body: isToday
+              ? `Temujanji hospital hari ini (${tca_date}) di ${tca_location || 'Hospital'}. Ditetapkan oleh ${user.full_name}.`
+              : isTomorrow
+              ? `Temujanji hospital esok (${tca_date}) di ${tca_location || 'Hospital'}. Sila sediakan rekod DAPUD & bekalan ubat.`
+              : `Temujanji hospital ditetapkan pada ${tca_date} di ${tca_location || 'Hospital'} (oleh ${user.full_name}).`,
+            category: 'appointment',
+            severity: isToday ? 'critical' : isTomorrow ? 'warning' : 'info',
+            patientId: admission.patient_id,
+            targetTab: 'kanban',
+            createdByUserId: user.id,
+          }).catch((e) => console.warn('TCA schedule push failed:', e));
+        } else if (set_stage_tca) {
+          await createWorkerNotificationAndBroadcast(env.DB, env, {
+            title: `📅 Fasa TCA Diaktifkan: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`,
+            body: `Status pesakit dipindahkan ke fasa TCA oleh ${user.full_name}.`,
+            category: 'appointment',
+            severity: 'info',
+            patientId: admission.patient_id,
+            targetTab: 'kanban',
+            createdByUserId: user.id,
+          }).catch((e) => console.warn('TCA stage push failed:', e));
+        }
 
         return jsonResponse({ success: true, message: 'Maklumat temujanji TCA berjaya dikemaskini.' });
       } catch (err: any) {
@@ -2814,6 +2876,7 @@ export default {
 
       try {
         await ensureNotificationTables(env.DB);
+        await checkDueWorkerTcaReminders(env.DB, env).catch(() => {});
         const { results: rows } = await env.DB.prepare(`
           SELECT n.*,
                  CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END as is_read
@@ -2979,5 +3042,9 @@ export default {
 
     // Static Assets fallback (Frontend UI)
     return env.ASSETS.fetch(request);
+  },
+
+  async scheduled(_controller: any, env: Env, ctx: any) {
+    ctx.waitUntil(checkDueWorkerTcaReminders(env.DB, env, true));
   },
 };

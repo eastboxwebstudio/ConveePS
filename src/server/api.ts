@@ -19,7 +19,9 @@ import {
   uploadBase64Image,
 } from './storage.js';
 import {
+  checkDueTcaReminders,
   createNotificationAndBroadcast,
+  getMalaysiaDates,
   getOrCreateVapidKeys,
 } from './push.js';
 
@@ -664,8 +666,8 @@ apiRouter.patch('/admissions/:id/tca', requireAuth, async (req: Request, res: Re
   const { tca_date, tca_location, tca_remarks, set_stage_tca } = req.body || {};
 
   try {
-    const admission = await first<{ patient_id: string; kanban_stage: string }>(
-      'SELECT patient_id, kanban_stage FROM admissions WHERE id = ?',
+    const admission = await first<{ patient_id: string; kanban_stage: string; tca_date?: string | null; tca_location?: string | null }>(
+      'SELECT patient_id, kanban_stage, tca_date, tca_location FROM admissions WHERE id = ?',
       [id]
     );
 
@@ -691,6 +693,65 @@ apiRouter.patch('/admissions/:id/tca', requireAuth, async (req: Request, res: Re
       id,
       `Mengemaskini jadual TCA: ${tca_date || 'Tiada tarikh'} di ${tca_location || 'Hospital'}.`
     );
+
+    const pt = await first<{ full_name: string; room_bed?: string | null }>(
+      'SELECT full_name, room_bed FROM patients WHERE id = ?',
+      [admission.patient_id]
+    ).catch(() => null);
+
+    if (tca_date) {
+      const { todayMy, tomorrowMy } = getMalaysiaDates();
+      const isToday = tca_date === todayMy;
+      const isTomorrow = tca_date === tomorrowMy;
+      const deterministicId = isToday
+        ? `ntf_tca_0d_${id}_${tca_date}`
+        : isTomorrow
+        ? `ntf_tca_1d_${id}_${tca_date}`
+        : undefined;
+
+      let useId = deterministicId;
+      if (deterministicId) {
+        const existingNtf = await first<{ id: string }>('SELECT id FROM notifications WHERE id = ?', [
+          deterministicId,
+        ]).catch(() => null);
+        if (existingNtf) {
+          useId =
+            admission.tca_date !== tca_date || admission.tca_location !== (tca_location || null)
+              ? undefined
+              : deterministicId;
+        }
+      }
+
+      await createNotificationAndBroadcast({
+        id: useId,
+        idempotent: Boolean(useId && deterministicId && useId === deterministicId),
+        title: isToday
+          ? `🚨 TCA HARI INI: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`
+          : isTomorrow
+          ? `🔔 TCA ESOK (1 Hari Lagi): ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`
+          : `📅 Jadual TCA: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`,
+        body: isToday
+          ? `Temujanji hospital hari ini (${tca_date}) di ${tca_location || 'Hospital'}. Ditetapkan oleh ${req.user!.full_name}.`
+          : isTomorrow
+          ? `Temujanji hospital esok (${tca_date}) di ${tca_location || 'Hospital'}. Sila sediakan rekod DAPUD & bekalan ubat.`
+          : `Temujanji hospital ditetapkan pada ${tca_date} di ${tca_location || 'Hospital'} (oleh ${req.user!.full_name}).`,
+        category: 'appointment',
+        severity: isToday ? 'critical' : isTomorrow ? 'warning' : 'info',
+        patientId: admission.patient_id,
+        targetTab: 'kanban',
+        createdByUserId: req.user!.id,
+      }).catch((e) => console.warn('TCA schedule push failed:', e));
+    } else if (set_stage_tca) {
+      await createNotificationAndBroadcast({
+        title: `📅 Fasa TCA Diaktifkan: ${pt?.full_name || 'Pesakit'}${pt?.room_bed ? ` (${pt.room_bed})` : ''}`,
+        body: `Status pesakit dipindahkan ke fasa TCA oleh ${req.user!.full_name}.`,
+        category: 'appointment',
+        severity: 'info',
+        patientId: admission.patient_id,
+        targetTab: 'kanban',
+        createdByUserId: req.user!.id,
+      }).catch((e) => console.warn('TCA stage push failed:', e));
+    }
 
     return res.json({ success: true, message: 'Maklumat temujanji TCA berjaya dikemaskini.' });
   } catch (err: any) {
@@ -2289,6 +2350,7 @@ apiRouter.delete('/appointments/:id', requireAuth, async (req: Request, res: Res
 
 apiRouter.get('/notifications', requireAuth, async (req: Request, res: Response) => {
   try {
+    await checkDueTcaReminders().catch(() => {});
     const rows = await all<any>(
       `SELECT n.*,
               CASE WHEN nr.user_id IS NOT NULL THEN 1 ELSE 0 END as is_read
